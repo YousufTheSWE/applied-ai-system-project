@@ -1,28 +1,14 @@
-# 🎵 VibeMatch 2.0 — A RAG Song Generator
+# 🎵 Music Recommender Creator
 
 ## Base Project
 
-This extends **VibeMatch 1.0, my Music Recommender Simulation from Modules 1–3.**
-That project represented songs and a user "taste profile" as data, scored every
-song in an 18-song CSV catalog with a hand-tuned weighted rule (genre +2.0, mood
-+1.0, energy up to +1.5, acoustic +0.5), and returned the top-5 matches with a
-plain-language reason for each score. It was entirely deterministic — no model,
-no API, just arithmetic and sorting — and its point was to show how features and
-weights turn into a recommendation.
+The original goal of the base project was to recommend music based off of a user's profile. Depending on mood, energy, and other factors, it can select the best songs for a user from a given list.
 
 ## Summary
 
-VibeMatch 2.0 keeps that scorer and turns it into the **retriever** for a
-generative AI feature: given a taste profile, the system retrieves the best
-matching songs from its catalog and uses them as grounding context for Claude,
-which writes a **brand new song** — title, artist, audio features, and a lyric
-excerpt — in that listener's taste.
-
-The interesting part isn't the song. It's that the system **checks its own
-work**: every generated song is validated against the profile and against the
-catalog, gets a confidence score, and is sent back to the model for revision if
-it fails. A song that cites an influence which doesn't exist in the retrieved
-set is rejected outright — that's a concrete, automated hallucination test.
+Music Recommender Creator keeps that scorer and turns it into the retriever for a generative AI feature: given a taste profile, the system retrieves the best
+matching songs from its catalog and uses them as context for Claude,
+which writes a brand new song in that listener's taste.
 
 **Advanced AI feature: Retrieval-Augmented Generation (RAG)**, plus a
 reliability/testing system layered on top of it.
@@ -39,30 +25,20 @@ Data flows in four stages, with a loop between the last two:
    VibeMatch scorer ranks all 18 catalog songs for the profile and returns the
    top-k with each song's real audio features and its match reason.
 2. **Generation** — [src/generator.py](src/generator.py). Those retrieved songs
-   are formatted into the prompt as the model's **only** musical context. Claude
-   Opus 5 is called with a JSON schema via structured outputs, so the response
-   shape is guaranteed by the API rather than parsed hopefully.
-3. **Validation** — `evaluate_song` runs **9 weighted checks** and returns a
-   confidence score from 0 to 1. Three are *hard* checks that must pass:
-   required fields, numeric ranges, and — the important one — **every cited
-   influence must be an actual title from the retrieved set**.
-4. **Repair** — if confidence is below 0.90 or any hard check failed, the list
-   of failures is appended to the prompt and the model tries again, up to 3
-   attempts. This is what makes retrieval load-bearing instead of decorative.
+   are formatted into the prompt as the model's only musical context. Claude
+   Opus 5 is called.
+3. **Validation** — `evaluate_song` runs 9 weighted checks and returns a
+   confidence score from 0 to 1. Three are hard checks that must pass:
+   required fields, numeric ranges, and every cited influence must be an actual title from the retrieved set.
+4. **Repair** — if confidence is below 0.90 or any hard check failed, the list of failures is appended to the prompt and the model tries again, up to 3 attempts. This is what makes retrieval load-bearing instead of decorative.
 
-Finally the generated song is scored by **the same recommender that retrieved
-its context**, so a synthetic song can be ranked head-to-head against the real
+Finally the generated song is scored by *the same recommender that retrieved
+its context, so a synthetic song can be ranked head-to-head against the real
 catalog. That number is the system's headline output.
 
 Two checkpoints sit outside the loop: `pytest` covers the prompt wiring and
 every validation rule, and [src/evaluate.py](src/evaluate.py) runs all five
 profiles end to end and writes a pass/fail report.
-
-**Why retrieval is genuinely integrated:** the model never sees the catalog.
-It only sees what retrieval selected, it is required to cite which of those
-songs shaped its choices, and a citation outside that set is a hard failure.
-Change the profile and the retrieved set changes, so the grounding, the allowed
-citations, and the generated song all change with it.
 
 ---
 
@@ -89,24 +65,10 @@ citations, and the generated song all change with it.
    ANTHROPIC_API_KEY=sk-ant-your-key-here
    ```
 
-   `.env` is gitignored, so the key never reaches GitHub. It is loaded
-   automatically by every entry point — the app, the eval harness, and the
-   tests.
-
-   Three other ways, if you prefer:
-
-   ```bash
-   set ANTHROPIC_API_KEY=sk-ant-...           # Windows cmd
-   $env:ANTHROPIC_API_KEY="sk-ant-..."        # Windows PowerShell
-   export ANTHROPIC_API_KEY=sk-ant-...        # macOS or Linux
-   ```
-
-   ...or paste the key into the app sidebar (masked, session-only, never
+   Another way is pasting the key into the app sidebar (masked, session-only, never
    logged), or skip keys entirely and tick **Offline mode**, which swaps in a
    deterministic stub writer so the whole pipeline runs with no key, no
    network, and no cost.
-
-   Precedence: sidebar box → real environment variable → `.env` file.
 
 4. Run the app:
 
@@ -116,18 +78,6 @@ citations, and the generated song all change with it.
 
    Open the Local URL it prints (usually http://localhost:8501). Pick a profile
    in the sidebar, then click **Generate a song**.
-
-### Other commands
-
-```bash
-pytest                          # 12 tests, no API key needed
-python -m src.evaluate --offline   # full pipeline, all 5 profiles, no API key
-python -m src.evaluate             # same, but calls Claude for real
-```
-
-Logs are written to `logs/vibematch.log` and to the console.
-
----
 
 ## Sample Interactions
 
@@ -194,23 +144,6 @@ Read that table honestly: offline mode uses a stub that copies the profile's own
 numbers, so 100% is expected and proves the **plumbing** works, not that the
 model writes good songs. It exists so the pipeline is testable without a key.
 Model quality is measured by running the same command without `--offline`.
-
-### 4. Guardrail — missing API key
-
-The app doesn't traceback; it explains:
-
-```
-No API key. Set ANTHROPIC_API_KEY, or paste a key in the app sidebar.
-See the README setup steps.
-```
-
-### 5. Live generation
-
-> **To reproduce:** set `ANTHROPIC_API_KEY` and run `python -m src.evaluate`,
-> then paste the resulting table here alongside one full song from the app.
-> The offline examples above are the reproducible-without-a-key evidence.
-
----
 
 ## Design Decisions
 
@@ -285,14 +218,10 @@ catches the model being wrong:
 | Conflicting (calm metalhead) | Genre and vibe clash; song leans calm and cites folk | Partial — honors mood over genre |
 | Unknown genre (k-pop fan) | Invents a k-pop-flavored song from energy/mood context alone | Pass |
 
-**What worked.** The grounding check earns its place — it's a cheap, fully
-automated hallucination test, and it fires on exactly the failure that matters
-for a RAG system. Structured outputs removed a whole category of parsing bugs.
-Reusing the old scorer to grade the *generated* song turned out to be the most
-satisfying part: it produces a single comparable number.
+**What worked.** The grounding check is very good, since it fully automates hallucination test, and it fires on exactly the failure that matters for a RAG system. Structured outputs removed a whole category of parsing bugs. Reusing the old scorer to grade the *generated* song turned out to be the most satisfying part: it produces a single comparable number.
 
 **What didn't.** My first validator was one boolean, which made the repair loop
-useless — it couldn't tell the model *what* to fix. Weighted checks that emit
+useless. It couldn't tell the model *what* to fix. Weighted checks that emit
 specific messages fixed that. I also initially wrote the prompt so the model
 saw the whole catalog, which meant the grounding check could never fail and RAG
 was doing no work; restricting it to the retrieved set is what made the feature
@@ -306,56 +235,6 @@ profiles.
 
 ---
 
-## Experiments I Tried
-
-**Weight shift: doubled energy (1.5 → 3.0), halved genre (2.0 → 1.0).**
-
-Run on the Deep Intense Rock profile, the results changed a lot:
-
-- Before: genre kept rock songs on top. Storm Runner won by a clear gap.
-- After: energy took over. High-energy songs from other genres crowded the top
-  (Concrete Kingdom, Neon Overdrive, Iron Verdict).
-- Storm Runner still ranked first, but its lead shrank.
-
-The change made the list more *diverse*, not more *accurate*, and I reverted it.
-This matters more now than it did in 1.0: the retrieved set **is** the
-generator's context, so the weights don't just reorder a list, they decide what
-the model is allowed to be influenced by.
-
----
-
-## Limitations and Risks
-
-- **Tiny catalog.** 18 songs, and some genres have exactly one. A metal fan's
-  retrieved context is mostly near-misses, so the generated song is grounded in
-  weak matches. See the model card for how this becomes a bias.
-- **Validation checks form, not quality.** Every automated check can pass on a
-  song with clichéd, boring lyrics. Confidence measures profile fit and
-  grounding, not artistic merit.
-- **Single-label taste.** One genre, one mood per user.
-- **Generated songs are not real music.** Text about a song is not a song. No
-  audio is produced, and the model's `tempo_bpm` and `valence` are plausible
-  guesses, not measurements.
-- **Cost and non-determinism.** Live mode costs money per generation and returns
-  different text each time, which is why the reproducible evidence is offline.
-
----
-
 ## Reflection
 
-The biggest thing this taught me is that **the interesting engineering in an AI
-feature is mostly not the model call.** The call to Claude is about 20 lines.
-The validator, the repair loop, the stub writer, and the grounding check are the
-rest of the module, and they're what make the output trustworthy enough to show
-someone.
-
-I also learned that "using RAG" is easy to fake. My first version retrieved
-songs and then handed the model the whole catalog anyway — retrieval was
-decorative, and I wouldn't have noticed if I hadn't tried to write a test that
-could fail. Making the retrieved set the *only* allowed context, and making a
-citation outside it a hard error, is what turned a label into a mechanism. The
-lesson generalizes: if I can't write a test that fails when a feature is broken,
-I probably haven't built the feature.
-
-> My graded responsible-AI reflection — AI collaboration, biases, misuse, and
-> what surprised me in testing — is in [model_card.md](model_card.md).
+This problem taught me a lot about how AI can do things very quickly, yet at the same time make obvious mistakes that only a human could notice. It also pointed out one major flaw - AI wants to do too much.
