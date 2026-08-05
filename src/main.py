@@ -24,6 +24,13 @@ try:
         load_songs,
         recommend_songs,
     )
+    from generator import (
+        ClaudeSongWriter,
+        GenerationError,
+        StubSongWriter,
+        configure_logging,
+        generate_song,
+    )
 except ModuleNotFoundError:
     from src.recommender import (
         ACOUSTIC_WEIGHT,
@@ -32,6 +39,13 @@ except ModuleNotFoundError:
         MOOD_WEIGHT,
         load_songs,
         recommend_songs,
+    )
+    from src.generator import (
+        ClaudeSongWriter,
+        GenerationError,
+        StubSongWriter,
+        configure_logging,
+        generate_song,
     )
 
 # Resolve the catalog relative to this file so the app works from any cwd.
@@ -205,6 +219,85 @@ def main() -> None:
             hide_index=True,
         )
 
+    render_generator(prefs, songs, k)
+
+
+def render_generator(prefs, songs, k) -> None:
+    """The AI feature: write a new song grounded in the retrieved ones."""
+    st.divider()
+    st.subheader("✨ Write a new song for this profile")
+    st.caption(
+        "The top-k songs above are retrieved and handed to Claude as its only "
+        "musical context (RAG). The result is then validated against your "
+        "profile and the catalog, and revised if it fails a check."
+    )
+
+    st.sidebar.divider()
+    st.sidebar.subheader("Song generator")
+    offline = st.sidebar.checkbox(
+        "Offline mode (no API key)",
+        value=False,
+        help="Use the deterministic stub writer instead of calling Claude.",
+    )
+    api_key = st.sidebar.text_input(
+        "ANTHROPIC_API_KEY", type="password",
+        help="Leave blank to use the ANTHROPIC_API_KEY environment variable. "
+             "The key is never logged.",
+        disabled=offline,
+    )
+
+    if not st.button("Generate a song", type="primary"):
+        return
+
+    try:
+        writer = StubSongWriter() if offline else ClaudeSongWriter(
+            api_key=api_key or None
+        )
+        with st.spinner("Retrieving, writing, and validating…"):
+            result = generate_song(prefs, songs, writer, k=k)
+    except GenerationError as exc:
+        st.error(str(exc))
+        return
+
+    song = result["song"]
+    if result["accepted"]:
+        st.success(f"Passed validation — confidence {result['confidence']:.0%}")
+    else:
+        st.warning(
+            f"Best effort after {len(result['attempts'])} attempts — "
+            f"confidence {result['confidence']:.0%}. Remaining issues below."
+        )
+
+    st.markdown(
+        f"### {song['title']}\n"
+        f"**{song['artist']}** · `{song['genre']}` · `{song['mood']}` · "
+        f"energy {song['energy']:.2f} · {song['tempo_bpm']} bpm · "
+        f"acousticness {song['acousticness']:.2f}"
+    )
+    st.text(song["lyrics"])
+    st.caption(f"Why: {song['reasoning']}")
+    st.caption(f"Grounded in: {', '.join(song['influences'])}")
+
+    st.markdown(
+        f"Scored by the same recommender that did the retrieval: "
+        f"**{result['generated_score']:.2f} / {MAX_SCORE:.2f}** "
+        f"(best real song for this profile: "
+        f"{result['best_retrieved_score']:.2f})"
+    )
+
+    with st.expander("Validation trace (every attempt)"):
+        for record in result["attempts"]:
+            st.markdown(
+                f"**Attempt {record['attempt']}** — confidence "
+                f"{record['confidence']:.0%}, "
+                f"{'accepted' if record['accepted'] else 'rejected'}"
+            )
+            for issue in record["issues"]:
+                st.markdown(f"- {issue}")
+            if not record["issues"]:
+                st.markdown("- no issues")
+
 
 if __name__ == "__main__":
+    configure_logging()
     main()

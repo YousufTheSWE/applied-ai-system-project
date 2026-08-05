@@ -1,0 +1,61 @@
+%% VibeMatch 2.0 — system architecture
+%% Input -> Retrieval -> Generation -> Validation -> Output, with the repair
+%% loop and the human/test checkpoints marked.
+flowchart TD
+    subgraph input["INPUT"]
+        USER["User<br/>picks a taste profile<br/>genre / mood / energy / acoustic"]
+        CSV[("data/songs.csv<br/>18-song catalog")]
+    end
+
+    subgraph retrieval["RETRIEVAL (src/recommender.py)"]
+        SCORE["score_song<br/>weighted match: genre +2.0, mood +1.0,<br/>energy up to +1.5, acoustic +0.5"]
+        TOPK["recommend_songs<br/>rank all 18, return top-k<br/>+ per-song reason"]
+    end
+
+    subgraph generation["GENERATION (src/generator.py)"]
+        PROMPT["build_prompt<br/>retrieved songs + their real audio features<br/>+ why each matched = the ONLY context"]
+        CLAUDE["ClaudeSongWriter<br/>Claude Opus 5, structured outputs<br/>JSON schema enforced by the API"]
+        STUB["StubSongWriter<br/>deterministic offline mode<br/>no API key"]
+    end
+
+    subgraph validation["VALIDATION (src/generator.py)"]
+        EVAL["evaluate_song — 9 weighted checks<br/>HARD: types, numeric ranges,<br/>influences exist in retrieved set<br/>SOFT: genre, mood, energy, acoustic, lyrics, title"]
+        CONF{"confidence >= 0.90<br/>and no hard failure?"}
+        RESCORE["score_song on the NEW song<br/>ranks it against the real catalog"]
+    end
+
+    subgraph output["OUTPUT"]
+        APP["Streamlit app<br/>song + lyrics + grounding<br/>+ confidence + validation trace"]
+        LOGS[("logs/vibematch.log<br/>retrieval, tokens, issues, verdicts")]
+    end
+
+    subgraph checks["HUMAN & AUTOMATED CHECKS"]
+        TESTS["pytest — 11 generator tests<br/>prompt wiring, each check,<br/>repair loop, give-up path"]
+        HARNESS["src/evaluate.py<br/>all 5 profiles -> evaluation_report.md<br/>pass/fail + confidence"]
+        HUMAN["Human review<br/>rated songs per profile<br/>see README testing table"]
+    end
+
+    USER --> SCORE
+    CSV --> SCORE
+    SCORE --> TOPK
+    TOPK -->|"retrieved context"| PROMPT
+    USER --> PROMPT
+    PROMPT --> CLAUDE
+    PROMPT -.->|"offline mode"| STUB
+    CLAUDE --> EVAL
+    STUB --> EVAL
+    TOPK -->|"allowed titles<br/>for grounding check"| EVAL
+    EVAL --> CONF
+    CONF -->|"NO — feed the failed<br/>checks back, max 3 attempts"| PROMPT
+    CONF -->|"YES"| RESCORE
+    RESCORE --> APP
+    EVAL --> LOGS
+    CLAUDE --> LOGS
+    APP --> HUMAN
+    TESTS --> EVAL
+    HARNESS --> APP
+
+    classDef hard fill:#8b2f2f,stroke:#e0b0b0,color:#fff
+    classDef check fill:#2f5d8b,stroke:#b0cbe0,color:#fff
+    class EVAL,CONF hard
+    class TESTS,HARNESS,HUMAN check
