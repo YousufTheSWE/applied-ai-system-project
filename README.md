@@ -54,8 +54,12 @@ pip install -r requirements.txt
 3. Run the app:
 
 ```bash
-python -m src.main
+streamlit run src/main.py
 ```
+
+Then open the Local URL it prints (usually http://localhost:8501). Pick a taste
+profile in the sidebar, or choose **Custom…** and set genre, mood, energy, and
+the acoustic preference yourself.
 
 ### Running Tests
 
