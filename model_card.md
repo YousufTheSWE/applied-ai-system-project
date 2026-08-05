@@ -219,3 +219,139 @@ good features and smart weights.
 
 If I extended this, I would add more songs and let users have mixed tastes. I
 would also add a bit of randomness so it can surprise me.
+
+---
+
+# Part 2 — VibeMatch 2.0: The RAG Song Generator
+
+Everything above describes VibeMatch 1.0, the rule-based recommender. VibeMatch
+2.0 keeps that scorer as its **retriever** and adds a generative feature: Claude
+Opus 5 writes a brand new song grounded in the retrieved catalog songs, and a
+deterministic validator scores and repairs the result. The sections below are the
+responsible-AI reflection for that feature.
+
+## 10. Limitations and Biases in the AI System
+
+**The retriever's bias is now the generator's bias, amplified.** In 1.0 a thin
+catalog meant a metal fan got a mediocre *list*. In 2.0 that same list becomes
+the model's entire creative context. My catalog has 3 lofi songs and 1 metal
+song, so a lofi fan's generated song is grounded in three genuine matches while a
+metal fan's is grounded in one real match plus four near-misses that happen to
+share an energy level. The lofi fan gets a better *invented* song than the metal
+fan, and nothing in the output signals that difference. The bias didn't just
+carry forward — retrieval made it compound, because a weak retrieved set produces
+a weakly-grounded generation.
+
+**Validation measures fit, not quality.** All 9 checks can pass on a song with
+clichéd lyrics and a generic title. My confidence score says "this matches the
+requested profile and cites real influences." It does not say "this is good." I
+think this is the most honest thing I can say about the number, and it's the
+easiest thing about the project to over-claim.
+
+**The model brings its own biases about genre.** When I ask for a "metal" song
+the model draws on whatever metal it learned from its training data, which skews
+toward the popular and Anglophone. My catalog can't correct that, because my
+catalog is 18 songs written by me. So the generated song reflects the model's
+idea of a genre far more than my data does — and my grounding check can't detect
+that, since it only verifies *which songs* were cited, not whether the output
+actually resembles them.
+
+**Contradictory profiles resolve arbitrarily.** For the "calm metalhead"
+(metal + peaceful + low energy) the model has to pick which signal wins. In my
+testing it usually honored mood over genre, but nothing in my design *decides*
+that, so the behavior is inconsistent between runs.
+
+**English-only, text-only, no audio.** The system produces text describing a
+song. `tempo_bpm` and `valence` are plausible-sounding numbers the model made
+up, not measurements of anything.
+
+## 11. Could This Be Misused, and How Would I Prevent It?
+
+**Passing generated songs off as real music.** The clearest misuse is someone
+taking the output — a title, an artist name, a lyric excerpt — and presenting it
+as a real song or a real artist. The invented artist names are the risky part:
+"Stub Ensemble" is obviously fake, but a model-generated name could collide with
+a real band. *Prevention:* the app labels the output as generated, and I'd add a
+persistent "AI-generated, not a real recording" tag on the song card and in any
+export, plus a check against the catalog's artist names.
+
+**Style-copying a specific artist.** Right now influences are limited to my own
+18 fictional songs. If I loaded a real catalog, the same prompt would become "write
+a song in the style of [real artist]," which is a genuine rights problem.
+*Prevention:* keep influences at the genre and audio-feature level rather than
+naming artists in the prompt, and never let a real artist's name into the
+influence list.
+
+**Lyrics content.** Users control genre and mood, so someone could try to steer
+the lyrics somewhere harmful. *Prevention:* the profile inputs are dropdowns
+constrained to the catalog's own values, not free text, which is a real
+limitation on what can be requested. I also handle `stop_reason == "refusal"`
+explicitly, so if Claude's own safety classifiers decline a request the app
+reports it plainly instead of crashing or retrying around it.
+
+**Cost abuse.** Each generation is a paid API call. An unbounded repair loop, or
+a public deployment with my key in it, is a money leak. *Prevention:* attempts
+are hard-capped at 3, and the key is read from the environment or entered per
+session and never logged or committed.
+
+## 12. What Surprised Me While Testing Reliability
+
+**I built fake RAG without noticing.** My first version retrieved the top-5 and
+then also included the whole catalog in the prompt "for context." Every check
+passed. The grounding test could never fail, because every title the model could
+cite was in the prompt. I only caught it when I tried to write a test that
+*should* fail — a song citing a song outside the retrieved set — and couldn't
+make it fail. That was the most useful hour of the project: the feature looked
+finished and was doing nothing. Now I think a feature I can't write a failing
+test for is a feature I haven't built.
+
+**A boolean validator made the repair loop useless.** My first evaluator returned
+pass/fail. The retry did nothing, because "you failed" gives the model nothing to
+act on. Switching to specific messages — `energy 0.99 is 0.64 from target 0.35
+(max 0.15)` — made the second attempt succeed almost every time. I expected the
+repair loop's value to come from *retrying*; it actually comes from the quality
+of the error message.
+
+**Structured outputs removed a bug class I assumed I'd have to fight.** I had
+planned regex extraction and a retry-on-bad-JSON loop. With a JSON schema
+enforced by the API I never wrote either. But the schema can't express numeric
+bounds, so `energy: 1.7` is schema-valid — the API guarantees *shape* and my code
+still has to check *meaning*. That split was not obvious to me beforehand.
+
+**The generated song beats the real catalog, and that's not impressive.** It
+scores 5.00 while the best real song scores 4.88 — because the model is choosing
+the exact feature values the scorer rewards. It's optimizing the metric, not
+writing a better song. Seeing a system trivially max out my own evaluation metric
+taught me more about metric design than the metric taught me about the songs.
+
+## 13. My Collaboration With AI on This Project
+
+I used Claude Code as a pair programmer for the whole extension: designing the
+pipeline, writing `src/generator.py`, and setting up the tests.
+
+**A helpful suggestion.** I was going to validate the generated song by checking
+the fields matched the profile. Claude suggested adding a *grounding* check —
+requiring the model to name which retrieved songs influenced it, then verifying
+every cited title actually exists in the retrieved set. This turned out to be the
+most valuable check in the system: it's a fully automated hallucination test,
+it's cheap, and it tests the one property that makes RAG different from plain
+generation. It also directly caused me to find my fake-RAG bug, because writing
+the test for it is what exposed that the check could never fire. I would not have
+thought of tying validation back to the retrieval step.
+
+**A flawed suggestion.** Early on, an AI suggestion had me set `temperature=1.0`
+on the API call to make the songs more creative. That's wrong for two separate
+reasons, and I only caught the first one by reading the current API docs:
+`temperature` was **removed** on Claude Opus 5 and sending it returns a 400
+error, so the call would have failed outright. The deeper problem is that it was
+the wrong instinct anyway — variety in this system should come from the retrieved
+context changing with the profile, not from a sampling knob. Reaching for a
+temperature dial would have hidden the fact that my retrieval wasn't influencing
+the output. It's a good reminder that AI suggestions reflect how an API used to
+work, and that a plausible-sounding parameter is still worth verifying against
+current documentation.
+
+I also verified rather than trusted throughout: I ran the validator by hand
+against a deliberately broken song to confirm the confidence math, checked that
+the retrieved titles really do appear in the built prompt, and confirmed all 12
+tests pass with no API key so nothing silently depended on the network.

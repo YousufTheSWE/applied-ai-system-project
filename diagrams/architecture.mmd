@@ -30,7 +30,7 @@ flowchart TD
     end
 
     subgraph checks["HUMAN & AUTOMATED CHECKS"]
-        TESTS["pytest — 11 generator tests<br/>prompt wiring, each check,<br/>repair loop, give-up path"]
+        TESTS["pytest — 12 tests<br/>prompt wiring, each check,<br/>repair loop, give-up path"]
         HARNESS["src/evaluate.py<br/>all 5 profiles -> evaluation_report.md<br/>pass/fail + confidence"]
         HUMAN["Human review<br/>rated songs per profile<br/>see README testing table"]
     end

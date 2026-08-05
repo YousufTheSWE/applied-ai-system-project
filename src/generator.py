@@ -28,7 +28,18 @@ try:
 except ModuleNotFoundError:
     from src.recommender import score_song
 
-LOG_PATH = Path(__file__).resolve().parent.parent / "logs" / "vibematch.log"
+ROOT = Path(__file__).resolve().parent.parent
+LOG_PATH = ROOT / "logs" / "vibematch.log"
+
+# Load ANTHROPIC_API_KEY from a .env file at the project root, if there is one.
+# Done at import so every entry point gets it (app, eval harness, tests).
+# override=False, so a real environment variable always wins over the file.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(ROOT / ".env", override=False)
+except ModuleNotFoundError:  # python-dotenv is optional; env vars still work
+    pass
 
 MODEL = "claude-opus-5"
 MAX_TOKENS = 8000

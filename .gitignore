@@ -7,9 +7,16 @@ __pycache__/
 .venv/
 env/
 venv/
+myenv/
+
+# Secrets — never commit your API key
+.env
 
 # OS files
 .DS_Store
 
 # Pytest cache
 .pytest_cache/
+
+# Runtime logs
+logs/
