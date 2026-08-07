@@ -14,7 +14,7 @@ flowchart TD
 
     subgraph generation["GENERATION (src/generator.py)"]
         PROMPT["build_prompt<br/>retrieved songs + their real audio features<br/>+ why each matched = the ONLY context"]
-        CLAUDE["ClaudeSongWriter<br/>Claude Opus 5, structured outputs<br/>JSON schema enforced by the API"]
+        GEMINI["GeminiSongWriter<br/>Gemini 2.5 Flash, structured outputs<br/>JSON schema enforced by the API"]
         STUB["StubSongWriter<br/>deterministic offline mode<br/>no API key"]
     end
 
@@ -40,9 +40,9 @@ flowchart TD
     SCORE --> TOPK
     TOPK -->|"retrieved context"| PROMPT
     USER --> PROMPT
-    PROMPT --> CLAUDE
+    PROMPT --> GEMINI
     PROMPT -.->|"offline mode"| STUB
-    CLAUDE --> EVAL
+    GEMINI --> EVAL
     STUB --> EVAL
     TOPK -->|"allowed titles<br/>for grounding check"| EVAL
     EVAL --> CONF
@@ -50,7 +50,7 @@ flowchart TD
     CONF -->|"YES"| RESCORE
     RESCORE --> APP
     EVAL --> LOGS
-    CLAUDE --> LOGS
+    GEMINI --> LOGS
     APP --> HUMAN
     TESTS --> EVAL
     HARNESS --> APP

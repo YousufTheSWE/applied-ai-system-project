@@ -6,7 +6,7 @@ Pipeline: retrieve -> generate -> validate -> repair.
 1. RETRIEVE  The existing rule-based recommender scores the whole catalog and
    returns the top-k songs for the user's profile, with the reason for each.
 2. GENERATE  Those retrieved songs (their real audio features and match
-   reasons) are the *only* musical context Claude gets. It writes a brand new
+   reasons) are the *only* musical context Gemini gets. It writes a brand new
    song grounded in them.
 3. VALIDATE  A deterministic evaluator checks the generated song against the
    profile and against the catalog, and returns a confidence score.
@@ -31,7 +31,7 @@ except ModuleNotFoundError:
 ROOT = Path(__file__).resolve().parent.parent
 LOG_PATH = ROOT / "logs" / "vibematch.log"
 
-# Load ANTHROPIC_API_KEY from a .env file at the project root, if there is one.
+# Load GEMINI_API_KEY from a .env file at the project root, if there is one.
 # Done at import so every entry point gets it (app, eval harness, tests).
 # override=False, so a real environment variable always wins over the file.
 try:
@@ -41,8 +41,9 @@ try:
 except ModuleNotFoundError:  # python-dotenv is optional; env vars still work
     pass
 
-MODEL = "claude-opus-5"
+MODEL = "gemini-2.5-flash"
 MAX_TOKENS = 8000
+THINKING_BUDGET = 1024
 MAX_ATTEMPTS = 3
 ACCEPT_THRESHOLD = 0.90
 ENERGY_TOLERANCE = 0.15
@@ -72,6 +73,18 @@ SONG_SCHEMA = {
     ],
     "additionalProperties": False,
 }
+
+# Gemini's response schema is an OpenAPI subset: it has no `additionalProperties`,
+# and it uses `propertyOrdering` to fix the order fields are generated in.
+RESPONSE_SCHEMA = {
+    "type": "object",
+    "properties": SONG_SCHEMA["properties"],
+    "required": SONG_SCHEMA["required"],
+    "propertyOrdering": SONG_SCHEMA["required"],
+}
+
+# finish_reason values that mean the model chose not to answer.
+REFUSAL_REASONS = {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "RECITATION", "SPII"}
 
 SYSTEM_PROMPT = """You are a songwriter for VibeMatch, a music recommender.
 
@@ -159,62 +172,81 @@ def build_prompt(prefs, retrieved, issues=None) -> str:
 # --- Step 2: the model call ------------------------------------------------
 
 
-class ClaudeSongWriter:
-    """Calls Claude with the retrieved context and returns a raw song dict."""
+class GeminiSongWriter:
+    """Calls Gemini with the retrieved context and returns a raw song dict."""
 
     def __init__(self, api_key=None, model=MODEL, max_retries=3):
-        import anthropic  # imported here so tests run without the SDK loaded
+        # Imported here so tests run without the SDK loaded.
+        import httpx
+        from google import genai
+        from google.genai import errors, types
 
-        self._anthropic = anthropic
-        key = api_key or os.environ.get("ANTHROPIC_API_KEY")
+        self._errors = errors
+        self._httpx = httpx
+        self._types = types
+        key = api_key or os.environ.get("GEMINI_API_KEY")
         if not key:
             raise GenerationError(
-                "No API key. Set ANTHROPIC_API_KEY, or paste a key in the app "
+                "No API key. Set GEMINI_API_KEY, or paste a key in the app "
                 "sidebar. See the README setup steps."
             )
         # The SDK retries connection errors, 429 and 5xx with backoff itself.
-        self.client = anthropic.Anthropic(api_key=key, max_retries=max_retries)
+        self.client = genai.Client(
+            api_key=key,
+            http_options=types.HttpOptions(
+                retry_options=types.HttpRetryOptions(attempts=max_retries)
+            ),
+        )
         self.model = model
 
     def __call__(self, prefs, retrieved, issues=None) -> dict:
-        anthropic = self._anthropic
+        errors, types = self._errors, self._types
         prompt = build_prompt(prefs, retrieved, issues)
         logger.info("calling %s (prompt chars=%d, repair=%s)",
                     self.model, len(prompt), bool(issues))
         try:
-            response = self.client.messages.create(
+            response = self.client.models.generate_content(
                 model=self.model,
-                max_tokens=MAX_TOKENS,
-                system=SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": prompt}],
-                output_config={
-                    "format": {"type": "json_schema", "schema": SONG_SCHEMA},
-                    "effort": "medium",
-                },
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_PROMPT,
+                    max_output_tokens=MAX_TOKENS,
+                    response_mime_type="application/json",
+                    response_schema=RESPONSE_SCHEMA,
+                    thinking_config=types.ThinkingConfig(
+                        thinking_budget=THINKING_BUDGET
+                    ),
+                ),
             )
-        except anthropic.AuthenticationError as exc:
-            raise GenerationError(f"API key rejected: {exc}") from exc
-        except anthropic.NotFoundError as exc:
-            raise GenerationError(f"Unknown model '{self.model}': {exc}") from exc
-        except anthropic.RateLimitError as exc:
-            raise GenerationError(f"Rate limited, try again shortly: {exc}") from exc
-        except anthropic.APIStatusError as exc:
-            raise GenerationError(f"API error {exc.status_code}: {exc}") from exc
-        except anthropic.APIConnectionError as exc:
+        except errors.ClientError as exc:
+            if exc.code in (401, 403):
+                raise GenerationError(f"API key rejected: {exc}") from exc
+            if exc.code == 404:
+                raise GenerationError(f"Unknown model '{self.model}': {exc}") from exc
+            if exc.code == 429:
+                raise GenerationError(f"Rate limited, try again shortly: {exc}") from exc
+            raise GenerationError(f"API error {exc.code}: {exc}") from exc
+        except errors.ServerError as exc:
+            raise GenerationError(f"API error {exc.code}: {exc}") from exc
+        except self._httpx.RequestError as exc:
             raise GenerationError(f"Could not reach the API: {exc}") from exc
 
-        # Guardrail: never index into content before checking why it stopped.
-        if response.stop_reason == "refusal":
-            raise GenerationError("The model declined this request.")
-        if response.stop_reason == "max_tokens":
+        # Guardrail: never read the text before checking why it stopped.
+        if not response.candidates:
+            blocked = getattr(response.prompt_feedback, "block_reason", None)
+            raise GenerationError(f"The model returned nothing (blocked: {blocked}).")
+        candidate = response.candidates[0]
+        finish = getattr(candidate.finish_reason, "name", str(candidate.finish_reason))
+        if finish in REFUSAL_REASONS:
+            raise GenerationError(f"The model declined this request ({finish}).")
+        if finish == "MAX_TOKENS":
             raise GenerationError("Response hit the token cap before finishing.")
 
-        logger.info("usage in=%d out=%d stop=%s",
-                    response.usage.input_tokens, response.usage.output_tokens,
-                    response.stop_reason)
-        text = next((b.text for b in response.content if b.type == "text"), "")
+        usage = response.usage_metadata
+        logger.info("usage in=%s out=%s finish=%s",
+                    usage.prompt_token_count, usage.candidates_token_count, finish)
         try:
-            return json.loads(text)
+            return json.loads(response.text or "")
         except json.JSONDecodeError as exc:
             raise GenerationError(f"Model returned unparseable JSON: {exc}") from exc
 

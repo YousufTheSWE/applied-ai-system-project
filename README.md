@@ -7,7 +7,7 @@ The original goal of the base project was to recommend music based off of a user
 ## Summary
 
 Music Recommender Creator keeps that scorer and turns it into the retriever for a generative AI feature: given a taste profile, the system retrieves the best
-matching songs from its catalog and uses them as context for Claude,
+matching songs from its catalog and uses them as context for Gemini,
 which writes a brand new song in that listener's taste.
 
 **Advanced AI feature: Retrieval-Augmented Generation (RAG)**, plus a
@@ -25,8 +25,8 @@ Data flows in four stages, with a loop between the last two:
    VibeMatch scorer ranks all 18 catalog songs for the profile and returns the
    top-k with each song's real audio features and its match reason.
 2. **Generation** — [src/generator.py](src/generator.py). Those retrieved songs
-   are formatted into the prompt as the model's only musical context. Claude
-   Opus 5 is called.
+   are formatted into the prompt as the model's only musical context. Gemini
+   2.5 Flash is called.
 3. **Validation** — `evaluate_song` runs 9 weighted checks and returns a
    confidence score from 0 to 1. Three are hard checks that must pass:
    required fields, numeric ranges, and every cited influence must be an actual title from the retrieved set.
@@ -58,11 +58,12 @@ profiles end to end and writes a pass/fail report.
    pip install -r requirements.txt
    ```
 
-3. Set your Anthropic API key (needed only for live generation). Easiest way —
+3. Set your Gemini API key (needed only for live generation). Get one from
+   [Google AI Studio](https://aistudio.google.com/apikey). Easiest way —
    create a file named `.env` in the project root:
 
    ```
-   ANTHROPIC_API_KEY=sk-ant-your-key-here
+   GEMINI_API_KEY=your-key-here
    ```
 
    Another way is pasting the key into the app sidebar (masked, session-only, never
@@ -159,8 +160,9 @@ The trade-off is that retrieval is only as good as the hand-tuned weights, and
 it can't capture similarity the four features miss.
 
 **Structured outputs instead of prompt-and-pray parsing.** The JSON schema is
-enforced by the API, so there's no regex extraction or retry-on-parse loop. The
-schema can't express numeric bounds, though, which is exactly why the validator
+enforced by the API (`response_mime_type` + `response_schema`), so there's no
+regex extraction or retry-on-parse loop. Gemini's schema is an OpenAPI subset
+that can't express numeric bounds, though, which is exactly why the validator
 still checks ranges itself — the API guarantees *shape*, my code checks
 *meaning*.
 
@@ -180,10 +182,11 @@ than letting the 100% table imply more than it does.
 runaway cost bug. If three attempts fail, the app shows the best effort *and*
 the remaining issues rather than hiding the failure.
 
-**Claude Opus 5 at `medium` effort.** Songwriting from a small context is not a
-hard reasoning task, so medium effort keeps latency and cost down. Note that
-Opus 5 rejects `temperature`, so output variety comes from the prompt and the
-differing retrieved context, not a sampling knob.
+**Gemini 2.5 Flash with a small thinking budget.** Songwriting from a small
+context is not a hard reasoning task, so a 1024-token thinking budget keeps
+latency and cost down while still leaving room to reason about the repair
+feedback. Output variety comes mostly from the prompt and the differing
+retrieved context rather than from a sampling knob.
 
 ---
 

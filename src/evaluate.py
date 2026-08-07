@@ -3,7 +3,7 @@ Reliability harness: runs the RAG pipeline over every profile and reports a
 pass/fail table plus average confidence.
 
     python -m src.evaluate --offline    # deterministic, no API key
-    python -m src.evaluate              # live, calls Claude
+    python -m src.evaluate              # live, calls Gemini
 
 Writes the table to evaluation_report.md and prints it.
 """
@@ -14,14 +14,14 @@ from pathlib import Path
 
 try:
     from src.generator import (
-        ClaudeSongWriter, GenerationError, StubSongWriter,
+        GeminiSongWriter, GenerationError, StubSongWriter,
         configure_logging, generate_song,
     )
     from src.main import PROFILES
     from src.recommender import load_songs
 except ModuleNotFoundError:
     from generator import (
-        ClaudeSongWriter, GenerationError, StubSongWriter,
+        GeminiSongWriter, GenerationError, StubSongWriter,
         configure_logging, generate_song,
     )
     from main import PROFILES
@@ -44,7 +44,7 @@ def main() -> int:
     for name, prefs in PROFILES.items():
         # A fresh writer per profile so stub call counts stay independent.
         try:
-            writer = StubSongWriter() if args.offline else ClaudeSongWriter()
+            writer = StubSongWriter() if args.offline else GeminiSongWriter()
             result = generate_song(prefs, songs, writer, k=5)
         except GenerationError as exc:
             rows.append((name, "—", "0%", 1, "ERROR", str(exc)[:60]))
@@ -71,7 +71,7 @@ def main() -> int:
     summary = (
         f"\n**{passed} of {len(rows)} profiles passed validation.** "
         f"Average confidence {avg:.0%}. "
-        f"Mode: {'offline stub' if args.offline else 'live Claude'}.\n"
+        f"Mode: {'offline stub' if args.offline else 'live Gemini'}.\n"
     )
 
     report = f"# Evaluation Report\n\n{header}{body}{summary}"

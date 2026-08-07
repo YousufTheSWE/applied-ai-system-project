@@ -25,7 +25,7 @@ try:
         recommend_songs,
     )
     from generator import (
-        ClaudeSongWriter,
+        GeminiSongWriter,
         GenerationError,
         StubSongWriter,
         configure_logging,
@@ -41,7 +41,7 @@ except ModuleNotFoundError:
         recommend_songs,
     )
     from src.generator import (
-        ClaudeSongWriter,
+        GeminiSongWriter,
         GenerationError,
         StubSongWriter,
         configure_logging,
@@ -227,7 +227,7 @@ def render_generator(prefs, songs, k) -> None:
     st.divider()
     st.subheader("✨ Write a new song for this profile")
     st.caption(
-        "The top-k songs above are retrieved and handed to Claude as its only "
+        "The top-k songs above are retrieved and handed to Gemini as its only "
         "musical context (RAG). The result is then validated against your "
         "profile and the catalog, and revised if it fails a check."
     )
@@ -237,11 +237,11 @@ def render_generator(prefs, songs, k) -> None:
     offline = st.sidebar.checkbox(
         "Offline mode (no API key)",
         value=False,
-        help="Use the deterministic stub writer instead of calling Claude.",
+        help="Use the deterministic stub writer instead of calling Gemini.",
     )
     api_key = st.sidebar.text_input(
-        "ANTHROPIC_API_KEY", type="password",
-        help="Leave blank to use the ANTHROPIC_API_KEY environment variable. "
+        "GEMINI_API_KEY", type="password",
+        help="Leave blank to use the GEMINI_API_KEY environment variable. "
              "The key is never logged.",
         disabled=offline,
     )
@@ -250,7 +250,7 @@ def render_generator(prefs, songs, k) -> None:
         return
 
     try:
-        writer = StubSongWriter() if offline else ClaudeSongWriter(
+        writer = StubSongWriter() if offline else GeminiSongWriter(
             api_key=api_key or None
         )
         with st.spinner("Retrieving, writing, and validating…"):
